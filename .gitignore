@@ -7,3 +7,4 @@ call-recordings/
 *.mp3
 *.amr
 *.wav
+__pycache__/
