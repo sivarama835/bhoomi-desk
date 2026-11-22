@@ -1,3 +1,9 @@
 node_modules/
 *.png
 !tests/fixtures/*.png
+bhoomi-transcripts.json
+call-recordings/
+*.m4a
+*.mp3
+*.amr
+*.wav

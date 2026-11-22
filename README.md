@@ -17,6 +17,7 @@ It runs as a single HTML page (`index.html`) published as a claude.ai Artifact. 
 - **Deals & commission:** deal value, commission, payment status and an 8-step deal checklist.
 - **Team:** agents, lead assignment and a leaderboard.
 - **Documents & compliance:** sale deeds, EC, agreements and receipts linked to records; broker RERA registration reminders.
+- **Call recordings:** transcribe recordings on your own computer with `tools/transcribe_calls.py`, then **Import calls** extracts name, town, mobile, budget and preferred sites, and saves the summary and full conversation on the lead.
 - **WhatsApp templates**, **Google Sheet / Excel / CSV import**, and **Excel download** of all data.
 
 ## Runtime
@@ -31,6 +32,7 @@ Live app: https://claude.ai/artifact/1JHMbY1krmR5u56QbuFZm6 (private to its owne
 |---|---|
 | `index.html` | The whole app: HTML, CSS and JavaScript in one file. This is the file published to claude.ai. |
 | `tasks/daily-area-news.md` | The scheduled task that fills the Area news tab every morning, with its full prompt and data format. |
+| `tools/transcribe_calls.py` | Offline speech-to-text for call recordings (Telugu and English); see `tools/README.md`. |
 | `tests/` | Headless browser smoke tests with stand-in runtime; see `tests/README.md`. |
 
 ## Data collections

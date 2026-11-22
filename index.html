@@ -289,6 +289,9 @@ dialog::backdrop{background:rgba(5,15,12,.45)}
 .chip.mk-Interested{background:var(--good-soft);color:var(--good);border-color:transparent}
 .chip.mk-Converted{background:var(--brand-soft);color:var(--brand);border-color:transparent}
 .chip.mk-Dismissed{opacity:.6}
+.callcard{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px}
+.callcard details summary{cursor:pointer;color:var(--brand);font-weight:600;font-size:12.5px}
+.transcript{white-space:pre-wrap;font-size:12.5px;max-height:260px;overflow-y:auto;background:var(--sunk);border-radius:8px;padding:8px;margin-top:6px}
 .linkbtn{background:none;border:0;padding:0;color:var(--brand);font-weight:600;cursor:pointer;text-align:left}
 @media (prefers-reduced-motion:no-preference){.drawer{animation:slide .18s ease-out}@keyframes slide{from{transform:translateX(24px);opacity:.6}}}
 </style>
@@ -477,7 +480,7 @@ function matchInfo(l, p){
   let s = 0; const why = [];
   const b = num(l.budget), pr = num(p.price);
   if (b && pr) { if (pr <= b * 1.1 && pr >= b * 0.5) { s += 3; why.push("in budget"); } else if (pr <= b * 1.25) { s += 1; why.push("a little over budget"); } else s -= 3; }
-  const words = String(l.location || "").toLowerCase().split(/[\s,\/]+/).filter(w => w.length > 2);
+  const words = (String(l.location || "") + " " + String(l.preferredSites || "")).toLowerCase().split(/[\s,\/]+/).filter(w => w.length > 2 && !["near","side","road","beach","plots","plot","area"].includes(w));
   const v = ventureById(p.ventureId);
   const loc = [p.location, p.district, p.address, v?.location, v?.name].join(" ").toLowerCase();
   if (words.some(w => loc.includes(w))) { s += 3; why.push("preferred area"); }
@@ -552,11 +555,11 @@ const AI_ERR = { not_granted:"AI needs your permission. Allow it when claude.ai 
 const aiErr = e => AI_ERR[e && e.code] || "AI couldn't answer right now. Try again.";
 function leadBrief(l){
   const p = propById(l.propertyId);
-  return JSON.stringify({ today:todayISO(), name:l.name, source:l.source, interest:l.interest, budget:inr(l.budget), preferredLocation:l.location, sizeWanted:l.sizeWanted, facing:l.facingPref, loanNeeded:!!l.loan,
+  return JSON.stringify({ today:todayISO(), name:l.name, source:l.source, interest:l.interest, budget:inr(l.budget), town:l.location, preferredSites:l.preferredSites, sizeWanted:l.sizeWanted, facing:l.facingPref, loanNeeded:!!l.loan,
     timeline:l.timeline || "not known", stage:l.stage, addedOn:(l.createdAt || "").slice(0,10), nextFollowUp:l.nextFollowUp, plannedNextStep:l.followUpNote, notes:l.notes,
     propertyInDiscussion:p ? { title:propTitle(p), price:inr(p.price), details:propLine(p), size:dimText(p), location:p.location, map:mapURL(p) || undefined } : null,
     matchingProperties:matchesFor(l, 3).map(m => ({ title:propTitle(m), price:inr(m.price), details:propLine(m), size:dimText(m), location:m.location, map:mapURL(m) || undefined, why:matchInfo(l, m).why })),
-    ruleBasedScore:leadScore(l), recentActivity:(l.activities || []).slice(-25).map(a => ({ when:(a.t || "").slice(0,16), type:a.type, text:a.text })) }, null, 1);
+    ruleBasedScore:leadScore(l), recentCalls:callsOf(l).slice(-3).map(c => ({ date:(c.date || "").slice(0,10), summary:c.summary, keyPoints:c.keyPoints })), recentActivity:(l.activities || []).slice(-25).map(a => ({ when:(a.t || "").slice(0,16), type:a.type, text:a.text })) }, null, 1);
 }
 S.aiOut = null;  // {leadId, kind, text, busy, err, data}
 let aiCtl = null;
@@ -1118,6 +1121,119 @@ function mkConvert(m){
   toast("Seller and property created"); openDrawer("prop", prop.id);
 }
 
+/* ---------- call recordings: import transcripts and extract lead details ---------- */
+const CALL_JSON = '{"isPropertyEnquiry": true|false (false for personal, spam or unrelated calls), "role": "Buyer"|"Seller"|"Other", "name": "customer name if said, else empty", "phone": "10-digit Indian mobile if said in the call, else empty", "town": "where the customer lives or calls from", "budgetLakhs": number or null, "preferredSites": ["places, ventures or areas the customer wants or asked about"], "interest": "Plot"|"Venture"|"Commercial", "sizeWanted": "e.g. 200 sq.yd or 10 cents", "facingPref": one of ' + JSON.stringify(["Any", ...FACING]) + ', "timeline": one of ' + JSON.stringify(["", ...TIMELINES]) + ', "loan": true|false, "summary": "2–3 plain English sentences on what was discussed", "keyPoints": ["3–6 short points: requirements, objections, price talk, promises made"], "nextStep": "one concrete action for the broker, or empty", "followUpDate": "YYYY-MM-DD if a date was agreed, else empty"}';
+const callsOf = l => Array.isArray(l.calls) ? l.calls : [];
+const importedCallIds = () => new Set(S.leads.flatMap(l => callsOf(l).map(c => c.id)));
+async function extractCall(c){
+  const hint = [c.contact ? "Contact name saved on the phone: " + c.contact : "", c.phone ? "Phone number from the recording's file name: " + c.phone : "", c.date ? "Call date: " + c.date.slice(0,10) : ""].filter(Boolean).join(". ");
+  const txt = String(c.text || "").slice(0, 14000);
+  if (!S.ai) {
+    const e = parseEnquiry(txt);
+    return { isPropertyEnquiry:true, role:"Buyer", name:c.contact || e.name || "", phone:c.phone || e.phone || "", town:e.location || "", budgetLakhs:e.budget ? e.budget / 1e5 : null, preferredSites:e.location ? [e.location] : [], interest:e.interest || "Plot", sizeWanted:e.sizeWanted || "", facingPref:e.facingPref || "Any", timeline:e.timeline || "", loan:false, summary:"", keyPoints:[], nextStep:"", followUpDate:"" };
+  }
+  return S.ai.json("This is the transcript of a phone call recorded by an Indian real-estate broker (plots, ventures, land and commercial property, mostly in Andhra Pradesh). It may be in Telugu, English or a mix, and speech-to-text may have spelling mistakes in names and places; correct obvious ones. " + (hint ? hint + ". " : "") + "Today is " + todayISO() + ". Extract the customer's details. Reply with only JSON shaped like " + CALL_JSON + ". Write summary and keyPoints in English. Never guess a phone number or budget that wasn't said.\n\nTranscript:\n" + (txt || "(empty)"), { modelTier:"default" });
+}
+function callToLead(c, r){
+  const sites = (Array.isArray(r.preferredSites) ? r.preferredSites : [r.preferredSites]).map(x => String(x || "").trim()).filter(Boolean).slice(0, 8);
+  return {
+    name:String(r.name || c.contact || "").trim(), phone:digits(r.phone).length >= 10 ? last10(r.phone) : (c.phone || ""),
+    location:String(r.town || "").trim(), preferredSites:sites.join(", "), budget:num(r.budgetLakhs) ? Math.round(num(r.budgetLakhs) * 1e5) : 0,
+    interest:INTERESTS.includes(r.interest) ? r.interest : "Plot", sizeWanted:String(r.sizeWanted || ""), facingPref:["Any", ...FACING].includes(r.facingPref) ? r.facingPref : "Any",
+    timeline:TIMELINES.includes(r.timeline) ? r.timeline : "", loan:r.loan === true,
+    call:{ id:c.id || uid(), date:c.date || new Date().toISOString(), file:c.file || "", durationSec:num(c.durationSec) || 0, language:c.language || "",
+      summary:String(r.summary || "").slice(0, 800), keyPoints:(Array.isArray(r.keyPoints) ? r.keyPoints : []).map(String).slice(0, 8), nextStep:String(r.nextStep || "").slice(0, 300),
+      followUpDate:/^\d{4}-\d{2}-\d{2}$/.test(r.followUpDate || "") ? r.followUpDate : "", transcript:String(c.text || "").slice(0, 15000) },
+    role:r.role || "Buyer", isEnquiry:r.isPropertyEnquiry !== false
+  };
+}
+function openCallsDialog(){
+  if (S.readOnly) return;
+  const dlg = $("#dlg");
+  dlg.innerHTML = '<form class="form" id="callForm"><div class="fh"><h3>Import calls</h3><button class="btn sm ghost" type="button" data-close aria-label="Close">✕</button></div><div class="fb">' +
+    '<div class="full subcard" style="grid-column:1/-1"><b>Recordings on your computer</b><p class="muted">Run the free transcription program on the folder with your recordings (steps in the project\'s tools/README). It creates <b>bhoomi-transcripts.json</b>. Choose that file here.</p><label class="btn pick" style="align-self:flex-start">Choose transcripts file<input type="file" id="callFile" accept=".json,application/json" hidden></label><span class="muted" id="callFileInfo" style="font-size:12.5px"></span></div>' +
+    '<div class="full subcard" style="grid-column:1/-1"><b>Or paste one call\'s transcript</b><p class="muted">From your phone\'s call transcript (Samsung, Pixel, Truecaller) or typed notes.</p><textarea id="callText" rows="5" placeholder="Paste the conversation here"></textarea><div class="fields"><label>Customer mobile (if known)<input id="callPhone" type="tel"></label><label>Call date<input id="callDate" type="date" value="' + todayISO() + '"></label></div></div>' +
+    '<div class="err" id="formErr" hidden></div><div class="full muted" id="callProg" style="grid-column:1/-1"></div></div>' +
+    '<div class="ff"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" id="callGo">' + (S.ai ? "✦ " : "") + 'Read calls</button></div></form>';
+  if (!dlg.open) dlg.showModal();
+  dlg.querySelectorAll("[data-close]").forEach(b => b.onclick = () => { callCtl.stop = true; dlg.close(); });
+  let fileCalls = null;
+  const callCtl = { stop:false };
+  $("#callFile").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text()); const arr = Array.isArray(d) ? d : d.calls;
+      if (!Array.isArray(arr)) throw new Error("shape");
+      const seen = importedCallIds(); fileCalls = arr.filter(c => c && c.text && !seen.has(c.id));
+      $("#callFileInfo").textContent = arr.length + " calls in the file · " + (arr.length - fileCalls.length) + " already imported or empty · " + fileCalls.length + " new";
+    } catch { fileCalls = null; formErr("That file isn't a Bhoomi Desk transcripts file. Choose bhoomi-transcripts.json made by the transcription program."); }
+  };
+  $("#callForm").onsubmit = async ev => {
+    ev.preventDefault(); formErr("");
+    const pasted = $("#callText").value.trim();
+    let calls = [];
+    if (fileCalls && fileCalls.length) calls = fileCalls.slice(0, 40);
+    if (pasted) calls.push({ id:"paste" + Date.now().toString(36), date:($("#callDate").value || todayISO()) + "T12:00", phone:last10($("#callPhone").value), contact:"", file:"", text:pasted });
+    if (!calls.length) return formErr(fileCalls ? "No new calls in that file." : "Choose the transcripts file or paste a transcript.");
+    const btn = $("#callGo"); btn.disabled = true; const out = [];
+    for (let i = 0; i < calls.length && !callCtl.stop; i++) {
+      $("#callProg").textContent = "Reading call " + (i + 1) + " of " + calls.length + (calls[i].file ? " (" + calls[i].file + ")" : "") + "…";
+      try { const r = await extractCall(calls[i]); out.push(callToLead(calls[i], r || {})); }
+      catch (e) { out.push({ ...callToLead(calls[i], { name:calls[i].contact }), failed:aiErr(e) }); if (e && (e.code === "not_granted" || e.code === "rate_limited")) break; }
+    }
+    if (fileCalls && fileCalls.length > 40) toast("Read the first 40 calls. Import the same file again for the rest.");
+    callReview(out);
+  };
+}
+function callReview(list){
+  const dlg = $("#dlg");
+  const rows = list.map((x, i) => { const ex = x.phone ? S.leads.find(l => last10(l.phone) === last10(x.phone)) : null; return { x, i, ex }; });
+  dlg.innerHTML = '<form class="form" id="callRev"><div class="fh"><h3>Check ' + list.length + ' call' + (list.length > 1 ? "s" : "") + '</h3><button class="btn sm ghost" type="button" data-close aria-label="Close">✕</button></div><div class="fb" style="display:flex;flex-direction:column">' +
+    '<p class="muted" style="margin:0;font-size:12.5px">Untick calls you don\'t want to save. A call from a mobile number already in Bhoomi Desk is added to that lead. You can edit any lead afterwards.</p>' +
+    rows.map(({ x, i, ex }) => '<label class="check" style="align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px"><input type="checkbox" id="cr_' + i + '"' + (x.isEnquiry && !x.failed ? " checked" : "") + '><span style="display:flex;flex-direction:column;gap:3px;min-width:0">' +
+      '<b>' + esc(x.name || "Name not said") + (x.phone ? ' · <span class="mono">' + esc(x.phone) + '</span>' : "") + '</b>' +
+      '<span class="muted" style="font-size:12.5px">' + esc([fmtDate(x.call.date), x.location ? "from " + x.location : "", inr(x.budget) !== "—" ? inr(x.budget) + " budget" : "", x.preferredSites ? "wants " + x.preferredSites : "", x.sizeWanted, x.timeline].filter(Boolean).join(" · ")) + '</span>' +
+      (x.call.summary ? '<span style="font-size:13px">' + esc(x.call.summary) + '</span>' : "") +
+      (ex ? '<span class="chip" style="align-self:flex-start">Adds to existing lead: ' + esc(ex.name) + '</span>' : "") +
+      (x.role === "Seller" ? '<span class="chip venture" style="align-self:flex-start">Sounds like a seller; saved as a lead, convert in Sellers if needed</span>' : "") +
+      (!x.isEnquiry ? '<span class="chip" style="align-self:flex-start">Not a property call</span>' : "") +
+      (x.failed ? '<span class="err">' + esc(x.failed) + ' The transcript is still saved if you tick it.</span>' : "") + '</span></label>').join("") +
+    '<div class="err" id="formErr" hidden></div></div><div class="ff"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" id="crGo">Save ticked calls</button></div></form>';
+  dlg.querySelectorAll("[data-close]").forEach(b => b.onclick = () => dlg.close());
+  $("#callRev").onsubmit = async ev => {
+    ev.preventDefault(); const btn = $("#crGo"); btn.disabled = true; let added = 0, updated = 0;
+    for (const { x, i, ex } of rows) {
+      if (!$("#cr_" + i).checked) continue;
+      const now = new Date().toISOString(), c = x.call;
+      const actText = (c.summary || "Call recording imported") + (c.keyPoints.length ? " • " + c.keyPoints.join(" • ") : "");
+      const target = ex || (x.phone ? S.leads.find(l => last10(l.phone) === last10(x.phone)) : null);
+      if (target) {
+        const fill = {}; ["name","location","preferredSites","sizeWanted","timeline"].forEach(k => { if (!target[k] && x[k]) fill[k] = x[k]; });
+        if (!num(target.budget) && x.budget) fill.budget = x.budget;
+        if (x.preferredSites && target.preferredSites && !target.preferredSites.includes(x.preferredSites)) fill.preferredSites = target.preferredSites + ", " + x.preferredSites;
+        const n = { ...target, ...fill, calls:[...callsOf(target), c].slice(-8), activities:[...(target.activities || []), { t:c.date || now, type:"Call", text:actText }].slice(-200) };
+        if (c.nextStep) n.followUpNote = c.nextStep; if (c.followUpDate) n.nextFollowUp = c.followUpDate;
+        if (n.stage === "New") n.stage = "Contacted";
+        await save("leads", n); updated++;
+      } else {
+        await save("leads", { id:uid(), createdAt:c.date && !isNaN(new Date(c.date)) ? new Date(c.date).toISOString() : now, name:x.name || "Caller " + (x.phone || fmtDate(c.date)), phone:x.phone, source:"Other", interest:x.interest, budget:x.budget,
+          location:x.location, preferredSites:x.preferredSites, sizeWanted:x.sizeWanted, facingPref:x.facingPref, timeline:x.timeline, loan:x.loan, stage:"Contacted",
+          nextFollowUp:c.followUpDate || todayISO(), followUpNote:c.nextStep, notes:[c.summary, c.keyPoints.length ? "Key points: " + c.keyPoints.join("; ") : ""].filter(Boolean).join("\n"),
+          calls:[c], activities:[{ t:c.date || now, type:"Call", text:actText }] }); added++;
+      }
+      btn.textContent = "Saving " + (added + updated) + "…";
+    }
+    dlg.close(); toast((added ? added + " new lead" + (added > 1 ? "s" : "") : "") + (added && updated ? ", " : "") + (updated ? updated + " existing lead" + (updated > 1 ? "s" : "") + " updated" : "") || "Nothing saved");
+  };
+}
+function callsSection(l){
+  const cs = callsOf(l); if (!cs.length) return "";
+  return '<div class="dsec"><span class="lbl">Call recordings (' + cs.length + ')</span>' + [...cs].reverse().map(c => '<div class="callcard"><div class="muted" style="font-size:12px">' + esc(fmtDT(c.date)) + (c.durationSec ? " · " + Math.max(1, Math.round(c.durationSec / 60)) + " min" : "") + (c.file ? " · " + esc(c.file) : "") + '</div>' +
+    (c.summary ? '<div>' + esc(c.summary) + '</div>' : "") + (c.keyPoints?.length ? '<ul style="margin:0;padding-left:18px">' + c.keyPoints.map(k => '<li>' + esc(k) + '</li>').join("") + '</ul>' : "") +
+    (c.nextStep ? '<div style="font-size:12.5px"><b>Next:</b> ' + esc(c.nextStep) + '</div>' : "") +
+    (c.transcript ? '<details><summary>Full conversation</summary><div class="transcript">' + esc(c.transcript) + '</div></details>' : "") + '</div>').join("") + '</div>';
+}
+
 /* ---------- render: shell ---------- */
 function render(){
   document.querySelectorAll("nav.tabs a").forEach(a => { if (a.dataset.view === S.view) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
@@ -1197,14 +1313,14 @@ function viewToday(){
 function filteredLeads(){
   const q = S.leadQ.trim().toLowerCase();
   return S.leads.filter(l => (!S.leadInterest || l.interest === S.leadInterest) && (!S.leadAgent || (S.leadAgent === "_none" ? !l.assignedTo : l.assignedTo === S.leadAgent)) &&
-    (!q || [l.name, l.phone, l.location, l.source, l.notes].join(" ").toLowerCase().includes(q)));
+    (!q || [l.name, l.phone, l.location, l.preferredSites, l.source, l.notes].join(" ").toLowerCase().includes(q)));
 }
 function viewLeads(){
   const L = filteredLeads();
   const tb = '<div class="toolbar"><input type="search" id="leadQ" placeholder="Search name, phone, location…" value="' + esc(S.leadQ) + '" aria-label="Search leads">' +
     '<select id="leadInterest" aria-label="Filter by interest"><option value="">All interests</option>' + INTERESTS.map(i => '<option' + (S.leadInterest === i ? " selected" : "") + '>' + i + '</option>').join("") + '</select>' +
     (S.agents.length ? '<select id="leadAgent" aria-label="Filter by agent"><option value="">All agents</option><option value="_none"' + (S.leadAgent === "_none" ? " selected" : "") + '>Unassigned</option>' + S.agents.map(a => '<option value="' + esc(a.id) + '"' + (S.leadAgent === a.id ? " selected" : "") + '>' + esc(a.name) + '</option>').join("") + '</select>' : "") +
-    '<button class="btn" type="button" data-act="pasteEnq"' + (S.readOnly ? " disabled" : "") + '>' + (S.ai ? "✦ " : "") + 'Paste enquiry</button><a class="btn" href="#settings">Import</a>' +
+    '<button class="btn" type="button" data-act="pasteEnq"' + (S.readOnly ? " disabled" : "") + '>' + (S.ai ? "✦ " : "") + 'Paste enquiry</button><button class="btn" type="button" data-act="importCalls"' + (S.readOnly ? " disabled" : "") + '>' + (S.ai ? "✦ " : "") + 'Import calls</button><a class="btn" href="#settings">Import</a>' +
     '<div class="seg" role="group" aria-label="Layout"><button type="button" data-mode="board" aria-pressed="' + (S.leadMode === "board") + '">Board</button><button type="button" data-mode="list" aria-pressed="' + (S.leadMode === "list") + '">List</button></div></div>';
   let body;
   if (!S.leads.length) body = '<div class="empty">No leads yet. Use “+ Add lead” to record your first enquiry from a portal, call or walk-in.</div>';
@@ -1399,7 +1515,7 @@ function leadDrawerHTML(l){
       '</div>' + aiPanelHTML(l, ro) + tplPicker(l, p || matchesFor(l, 1)[0], "Buyer", "d") +
       '<div class="dsec"><span class="lbl">Requirement</span><div class="detailkv">' +
         '<div><span>Interest</span>' + esc(l.interest || "—") + '</div><div><span>Budget</span><span class="num" style="display:inline;color:var(--ink);font-size:13px">' + inr(l.budget) + '</span></div>' +
-        '<div><span>Preferred location</span>' + esc(l.location || "—") + '</div><div><span>Size wanted</span>' + esc(l.sizeWanted || "—") + '</div>' +
+        '<div><span>Town</span>' + esc(l.location || "—") + '</div><div><span>Preferred sites</span>' + esc(l.preferredSites || "—") + '</div><div><span>Size wanted</span>' + esc(l.sizeWanted || "—") + '</div>' +
         '<div><span>Facing</span>' + esc(l.facingPref || "Any") + '</div><div><span>Loan needed</span>' + esc(l.loan ? "Yes" : "No") + '</div>' +
         '<div style="grid-column:1/-1"><span>Notes</span>' + esc(l.notes || "—") + '</div>' +
       '</div></div>' +
@@ -1417,7 +1533,7 @@ function leadDrawerHTML(l){
         '<div class="addnote"><select id="dActType" aria-label="Activity type"' + ro + '>' + ACT_TYPES.map(t => '<option>' + t + '</option>').join("") + '</select><input id="dActText" placeholder="What happened? e.g. Called, wants East facing"' + ro + '><button class="btn sm primary" data-act="addAct" type="button"' + ro + '>Log</button></div>' +
         ((l.activities || []).length ? '<div class="log">' + [...l.activities].reverse().map(a => '<div class="e"><div class="when">' + esc(fmtDT(a.t)) + '</div><span class="ty">' + esc(a.type) + '</span>' + esc(a.text) + '</div>').join("") + '</div>' : '<div class="muted" style="font-size:12.5px">No activity logged yet.</div>') +
       '</div>' +
-      docsSection("lead", l.id) +
+      callsSection(l) + docsSection("lead", l.id) +
       (S.readOnly ? "" : '<div><button class="btn sm danger" data-act="delLead" type="button">Delete lead</button></div>') +
     '</div></aside>';
 }
@@ -1433,7 +1549,7 @@ function patchLeadById(id, changes, log){
 const LEAD_FIELDS = [
   {k:"name",label:"Client name",req:true},{k:"phone",label:"Mobile",type:"tel",placeholder:"98480 12345"},
   {k:"source",label:"Source",type:"select",options:SOURCES},{k:"interest",label:"Interested in",type:"select",options:INTERESTS},
-  {k:"budget",label:"Budget (₹ lakhs)",type:"lakhs"},{k:"location",label:"Preferred location",placeholder:"e.g. Shadnagar, Adibatla"},
+  {k:"budget",label:"Budget (₹ lakhs)",type:"lakhs"},{k:"location",label:"Customer's town",placeholder:"e.g. Guntur"},{k:"preferredSites",label:"Preferred sites / areas",placeholder:"e.g. Chirala beach side, Amaravati, Vodarevu"},
   {k:"sizeWanted",label:"Size wanted",placeholder:"e.g. 200–250 sq.yd"},{k:"facingPref",label:"Facing preference",type:"select",options:["Any",...FACING]},
   {k:"stage",label:"Stage",type:"select",options:STAGES},{k:"nextFollowUp",label:"Next follow-up",type:"date"},
   {k:"timeline",label:"Buying timeline",type:"select",options:["",...TIMELINES]},{k:"assignedTo",label:"Assigned to",type:"agent"},
@@ -1782,7 +1898,7 @@ async function exportSheet(){
   if (typeof XLSX === "undefined") { toast("The spreadsheet tool didn't load. Reload the page and try again."); return; }
   if (!S.dl) { toast("Downloads aren't available in this view. Open the page in claude.ai."); return; }
   const L = (n) => num(n) ? +(num(n)/1e5).toFixed(2) : "";
-  const leads = S.leads.map(l => ({ "Name":l.name, "Mobile":l.phone, "Source":l.source, "Interest":l.interest, "Budget (₹ lakhs)":L(l.budget), "Preferred location":l.location, "Size wanted":l.sizeWanted, "Facing":l.facingPref, "Loan":l.loan ? "Yes" : "No", "Stage":l.stage, "Next follow-up":l.nextFollowUp, "Next step":l.followUpNote, "Property":propTitle(propById(l.propertyId)), "Notes":l.notes, "Timeline":l.timeline || "", "Assigned to":agentName(l.assignedTo), "Lead score":ACTIVE.includes(l.stage) ? scoreOf(l).score : "", "Heat":ACTIVE.includes(l.stage) ? scoreOf(l).band : "", "Checklist done":["Negotiation","Token Paid","Registered"].includes(l.stage) ? CHECKLIST.filter(([k]) => (l.checklist || {})[k]).length + "/" + CHECKLIST.length : "", "Added on":fmtDT(l.createdAt), "Sample":l.sample ? "Yes" : "" }));
+  const leads = S.leads.map(l => ({ "Name":l.name, "Mobile":l.phone, "Source":l.source, "Interest":l.interest, "Budget (₹ lakhs)":L(l.budget), "Preferred location":l.location, "Size wanted":l.sizeWanted, "Facing":l.facingPref, "Loan":l.loan ? "Yes" : "No", "Stage":l.stage, "Next follow-up":l.nextFollowUp, "Next step":l.followUpNote, "Property":propTitle(propById(l.propertyId)), "Notes":l.notes, "Timeline":l.timeline || "", "Preferred sites":l.preferredSites || "", "Calls recorded":callsOf(l).length || "", "Last call summary":callsOf(l).slice(-1)[0]?.summary || "", "Assigned to":agentName(l.assignedTo), "Lead score":ACTIVE.includes(l.stage) ? scoreOf(l).score : "", "Heat":ACTIVE.includes(l.stage) ? scoreOf(l).band : "", "Checklist done":["Negotiation","Token Paid","Registered"].includes(l.stage) ? CHECKLIST.filter(([k]) => (l.checklist || {})[k]).length + "/" + CHECKLIST.length : "", "Added on":fmtDT(l.createdAt), "Sample":l.sample ? "Yes" : "" }));
   const sl = p => sellerById(p.sellerId);
   const meas = p => ({ "Area":p.area, "Unit":p.areaUnit, "Area (sq.yd)":sqft(p) ? +sqyd(p).toFixed(2) : "", "Area (cents)":sqft(p) ? +(sqft(p)/435.6).toFixed(2) : "", "Area (acres)":sqft(p) ? +(sqft(p)/43560).toFixed(4) : "", "Length (ft)":p.length, "Breadth (ft)":p.breadth, "North (ft)":p.sideN, "South (ft)":p.sideS, "East (ft)":p.sideE, "West (ft)":p.sideW, "Facing":p.facing, "Road width (ft)":p.roadWidth });
   const locn = p => { const ll = parseLatLng(p.mapLink); return { "Location":p.location, "Mandal / district":p.district, "Address / landmark":p.address, "Map link":mapURL(p), "Latitude":ll ? ll[0] : "", "Longitude":ll ? ll[1] : "" }; };
@@ -1842,6 +1958,7 @@ document.addEventListener("click", e => {
     S.aiOut = null; save("leads", { ...l, ...ch }); toast("Summary saved"); return;
   }
   if (act === "pasteEnq") { openPasteDialog(); return; }
+  if (act === "importCalls") { openCallsDialog(); return; }
   if (act === "saveSettings") { const v = k => $("#st_" + k)?.value.trim() || ""; save("settingsList", { ...ST(), id:"main", brokerName:v("brokerName"), brokerPhone:v("brokerPhone"), reraNo:v("reraNo"), reraState:v("reraState"), reraExpiry:v("reraExpiry"), newsRegion:v("newsRegion") || "Andhra Pradesh", newsFocus:v("newsFocus") }); toast("Settings saved"); return; }
   if (act === "sheetImport") { sheetImport(false); return; }
   if (act === "sheetSync") { sheetImport(true); return; }

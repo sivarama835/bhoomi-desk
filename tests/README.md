@@ -7,6 +7,7 @@ Smoke tests that load `index.html` in headless Chromium with the claude.ai runti
 | `inventory-sellers.test.js` | Sellers tab, property details, map pin, measurements, edit form |
 | `seller-form-location.test.js` | Add seller and property form, photo location (EXIF GPS), area calculation |
 | `ai-team-docs-import.test.js` | Lead score, AI score/draft/summary, templates, paste enquiry, team leaderboard, documents, Google Sheet import, Excel export |
+| `call-import.test.js` | Import calls: transcripts file, AI extraction, update existing lead by mobile, create new lead |
 | `market-listings.test.js` | Market listings: paste posts, screenshots, buyer matching, convert to seller and property |
 
 Run all of them:
