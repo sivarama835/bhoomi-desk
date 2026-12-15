@@ -1243,7 +1243,7 @@ function callsSection(l){
 }
 
 /* ---------- uploads: call recordings (transcribed by the cloud worker) and photos (read at once) ---------- */
-const AUDIO_RE = /\.(m4a|mp3|amr|aac|3gp|3gpp|opus|ogg|oga|wav|wma|flac|awb|webm|caf|mp4)$/i;
+const AUDIO_RE = /\.(m4a|m4b|mp3|mpga|amr|awb|aac|3gp|3gpp|3ga|opus|ogg|oga|wav|wma|flac|webm|weba|caf|mp4|mka|qcp|dss|sln|m4r)$/i;
 const isAudioFile = f => /^audio\//.test(f.type) || (AUDIO_RE.test(f.name) && !/^image\//.test(f.type));
 const isImageFile = f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name);
 const REC_MAX = 14 * 1024 * 1024;
@@ -1259,7 +1259,8 @@ function openUploadDialog(){
   if (S.readOnly) return;
   const dlg = $("#dlg");
   dlg.innerHTML = '<form class="form" id="upForm" novalidate><div class="fh"><h3>Upload call or photo</h3><button class="btn sm ghost" type="button" data-close aria-label="Close">✕</button></div><div class="fb">' +
-    '<label class="full">Call recordings, WhatsApp voice notes or photos<input type="file" id="upFiles" multiple accept="audio/*,image/*,.m4a,.mp3,.amr,.aac,.3gp,.opus,.ogg,.wav"></label>' +
+    '<div class="full" style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap"><label class="btn pick">🎙 Choose recordings<input type="file" id="upAudio" multiple hidden></label><label class="btn pick">📷 Choose photos<input type="file" id="upPhotos" multiple accept="image/*" hidden></label></div>' +
+    '<div class="full" id="upList" style="grid-column:1/-1;display:flex;flex-direction:column;gap:4px;font-size:13px"></div>' +
     '<div class="full muted" id="upInfo" style="grid-column:1/-1;font-size:12.5px">Recordings: Claude transcribes the Telugu and English conversation and adds the buyer or seller in a few minutes. Photos (visiting cards, plot boards, documents, WhatsApp screenshots) are read straight away.</div>' +
     '<label>This person is<select id="upRole"><option value="">Let Claude decide</option><option value="buyer">A buyer</option><option value="seller">A seller / owner</option></select></label>' +
     '<label>Their mobile (if known)<input id="upPhone" type="tel" placeholder="Helps match an existing lead"></label>' +
@@ -1268,10 +1269,20 @@ function openUploadDialog(){
     '<div class="ff"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" id="upGo">Upload</button></div></form>';
   if (!dlg.open) dlg.showModal();
   dlg.querySelectorAll("[data-close]").forEach(b => b.onclick = () => dlg.close());
-  $("#upFiles").onchange = e => { const fs = [...e.target.files]; const a = fs.filter(isAudioFile).length, i = fs.filter(isImageFile).length; $("#upInfo").textContent = [a ? a + " recording" + (a > 1 ? "s" : "") + ": transcribed by Claude in the cloud, ready in a few minutes" : "", i ? i + " photo" + (i > 1 ? "s" : "") + ": read now" : "", fs.length - a - i ? (fs.length - a - i) + " file(s) skipped: not audio or a photo" : ""].filter(Boolean).join(" · "); };
+  let picked = { audio:[], photos:[] };
+  const showPicked = () => {
+    const rows = [...picked.audio.map(f => ["🎙", f]), ...picked.photos.map(f => ["📷", f])];
+    $("#upList").innerHTML = rows.map(([ic, f]) => '<div>' + ic + ' ' + esc(f.name) + ' <span class="muted">' + (f.size ? (f.size / 1048576).toFixed(1) + " MB" : "0 MB – not downloaded to this computer?") + '</span></div>').join("");
+    const a = picked.audio.length, i = picked.photos.length;
+    $("#upInfo").textContent = (a || i) ? [a ? a + " recording" + (a > 1 ? "s" : "") + ": transcribed by Claude in the cloud, ready in a few minutes" : "", i ? i + " photo" + (i > 1 ? "s" : "") + ": read now" : ""].filter(Boolean).join(" · ") : "";
+  };
+  $("#upAudio").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; const ph = fs.filter(f => /^image\//.test(f.type)); picked.photos.push(...ph); picked.audio.push(...fs.filter(f => !ph.includes(f))); showPicked(); };
+  $("#upPhotos").onchange = e => { picked.photos.push(...[...e.target.files]); e.target.value = ""; showPicked(); };
   $("#upForm").onsubmit = async ev => {
     ev.preventDefault(); formErr("");
-    const files = [...($("#upFiles").files || [])], audios = files.filter(isAudioFile), images = files.filter(f => isImageFile(f) && !isAudioFile(f));
+    const audios = picked.audio, images = picked.photos;
+    const empty = audios.filter(f => !f.size);
+    if (empty.length) return formErr(empty.map(f => f.name).join(", ") + ": the file is empty here. If it's in OneDrive, right-click the recordings folder → “Always keep on this device”, wait for the sync to finish, then choose it again.");
     if (!audios.length && !images.length) return formErr("Choose at least one recording or photo.");
     const hints = { role:$("#upRole").value, phone:last10($("#upPhone").value), note:$("#upNote").value.trim() };
     if (audios.length && !S.assets) return formErr("Uploading recordings needs this page open in claude.ai, signed in as its owner.");

@@ -31,7 +31,7 @@ const OUT = process.env.OUT_DIR || os.tmpdir();
   await pg.waitForTimeout(400);
   // audio upload
   await pg.click('#uploadBtn');
-  await pg.setInputFiles('#upFiles', audio); await pg.waitForTimeout(100);
+  await pg.setInputFiles('#upAudio', audio); await pg.waitForTimeout(100);
   console.log('info:', await pg.textContent('#upInfo'));
   await pg.selectOption('#upRole', 'buyer'); await pg.fill('#upPhone', '98480 12345');
   await pg.click('#upGo'); await pg.waitForTimeout(400);
@@ -43,7 +43,7 @@ const OUT = process.env.OUT_DIR || os.tmpdir();
   console.log('uploads tab:', (await pg.textContent('#app')).replace(/\s+/g, ' ').slice(0, 260));
   // photo upload -> seller + property form
   await pg.click('#uploadBtn');
-  await pg.setInputFiles('#upFiles', photo); await pg.click('#upGo'); await pg.waitForTimeout(500);
+  await pg.setInputFiles('#upPhotos', photo); await pg.click('#upGo'); await pg.waitForTimeout(500);
   console.log('choice:', (await pg.textContent('#dlg')).replace(/\s+/g, ' ').slice(0, 200));
   await pg.click('[data-pc="seller"]'); await pg.waitForTimeout(300);
   const form = await pg.evaluate(() => ({ seller: document.querySelector('#fs_name')?.value, phone: document.querySelector('#fs_phone')?.value, village: document.querySelector('#fs_village')?.value, loc: document.querySelector('#f_location')?.value, area: document.querySelector('#f_area')?.value, price: document.querySelector('#f_price')?.value, facing: document.querySelector('#f_facing')?.value, approvalNo: document.querySelector('#f_approvalNo')?.value, media: document.querySelectorAll('#mediaGrid .thumb').length }));
