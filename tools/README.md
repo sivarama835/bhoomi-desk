@@ -8,7 +8,7 @@
 2. Open **PowerShell** and install the speech-to-text package:
 
    ```powershell
-   pip install faster-whisper
+   pip install faster-whisper imageio-ffmpeg
    ```
 
 3. Get this project (if you haven't): `git clone https://github.com/sivarama835/bhoomi-desk.git` inside `D:\code_local`.
@@ -20,12 +20,12 @@
 
    ```powershell
    cd D:\code_local\bhoomi-desk\tools
-   python transcribe_calls.py "D:\code_local\call-recordings" --language te
+   python transcribe_calls.py "D:\code_local\call-recordings"
    ```
 
-   - `--language te` is for Telugu or Telugu-English calls. Leave it out to detect the language per call.
-   - The first run downloads the speech model (about 1.5 GB), once.
-   - Speed: roughly as long as the call itself on a normal laptop with the default `medium` model. Use `--model small` for faster but rougher text, or `--model large-v3` for the best Telugu (slower).
+   - The language is detected per call, which works best for Telugu-English mix (Telugu often comes out in English letters, which Claude reads fine). Add `--language te` only if you want Telugu script.
+   - The first run downloads the speech model (about 1.6 GB), once.
+   - Speed: roughly 1–2× the call length on a normal laptop with the default `large-v3-turbo` model. Use `--model small` for faster but rougher text.
    - Running it again later only processes new recordings.
 3. Open Bhoomi Desk → **Leads** → **Import calls** → **Choose transcripts file**, pick `D:\code_local\call-recordings\bhoomi-transcripts.json`, and press **Read calls**.
 4. Check the list, untick anything that isn't a customer call, and press **Save**. A call from a mobile number already in Bhoomi Desk is added to that lead; others become new leads in the **Contacted** stage.

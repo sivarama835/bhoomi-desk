@@ -17,7 +17,8 @@ It runs as a single HTML page (`index.html`) published as a claude.ai Artifact. 
 - **Deals & commission:** deal value, commission, payment status and an 8-step deal checklist.
 - **Team:** agents, lead assignment and a leaderboard.
 - **Documents & compliance:** sale deeds, EC, agreements and receipts linked to records; broker RERA registration reminders.
-- **Call recordings:** transcribe recordings on your own computer with `tools/transcribe_calls.py`, then **Import calls** extracts name, town, mobile, budget and preferred sites, and saves the summary and full conversation on the lead.
+- **Upload call / photo:** upload a call recording or WhatsApp voice note and a cloud worker transcribes the Telugu-English conversation and adds the person to Leads (buyer) or Sellers with their property (seller); see `tasks/call-recording-worker.md`. Photos (visiting cards, plot boards, documents, chat screenshots) are read at once and open the right form filled in.
+- **Bulk call import:** for a big folder of old recordings, transcribe on your own computer with `tools/transcribe_calls.py`, then **Import calls** extracts name, town, mobile, budget and preferred sites.
 - **WhatsApp templates**, **Google Sheet / Excel / CSV import**, and **Excel download** of all data.
 
 ## Runtime
@@ -32,12 +33,14 @@ Live app: https://claude.ai/artifact/1JHMbY1krmR5u56QbuFZm6 (private to its owne
 |---|---|
 | `index.html` | The whole app: HTML, CSS and JavaScript in one file. This is the file published to claude.ai. |
 | `tasks/daily-area-news.md` | The scheduled task that fills the Area news tab every morning, with its full prompt and data format. |
+| `tools/process_recordings.py` | Speech-to-text used by the cloud call-recording worker (also accepts Bhoomi Desk's upload format). |
+| `tasks/call-recording-worker.md` | The call-recording worker task: when it runs, its environment and its full prompt. |
 | `tools/transcribe_calls.py` | Offline speech-to-text for call recordings (Telugu and English); see `tools/README.md`. |
 | `tests/` | Headless browser smoke tests with stand-in runtime; see `tests/README.md`. |
 
 ## Data collections
 
-`leads`, `properties`, `ventures`, `sellers`, `agents`, `templates`, `documents`, `settings` (doc `main`), `news` (one doc per day), `market`. Access rules allow only the owner and editors to read or write.
+`leads`, `properties`, `ventures`, `sellers`, `agents`, `templates`, `documents`, `settings` (doc `main`), `news` (one doc per day), `market`, `recordings` (uploaded calls and their processing status). Access rules allow only the owner and editors to read or write.
 
 ## Development
 

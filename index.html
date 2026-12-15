@@ -292,6 +292,11 @@ dialog::backdrop{background:rgba(5,15,12,.45)}
 .callcard{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px}
 .callcard details summary{cursor:pointer;color:var(--brand);font-weight:600;font-size:12.5px}
 .transcript{white-space:pre-wrap;font-size:12.5px;max-height:260px;overflow-y:auto;background:var(--sunk);border-radius:8px;padding:8px;margin-top:6px}
+.chip.rec-pending{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.chip.rec-processing{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.chip.rec-done{background:var(--good-soft);color:var(--good);border-color:transparent}
+.chip.rec-failed{background:var(--bad-soft);color:var(--bad);border-color:transparent}
+#recPlayer{gap:10px}
 .linkbtn{background:none;border:0;padding:0;color:var(--brand);font-weight:600;cursor:pointer;text-align:left}
 @media (prefers-reduced-motion:no-preference){.drawer{animation:slide .18s ease-out}@keyframes slide{from{transform:translateX(24px);opacity:.6}}}
 </style>
@@ -304,6 +309,8 @@ dialog::backdrop{background:rgba(5,15,12,.45)}
     </div>
     <button class="btn" id="exportBtn" type="button" title="Download all data as an Excel workbook">
       <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0L5 7m3 3 3-3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Download sheet</button>
+    <button class="btn" id="uploadBtn" type="button" title="Upload a call recording or photo">
+      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3m0 0L5 6m3-3 3 3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Upload call / photo</button>
     <button class="btn primary" id="addBtn" type="button">+ Add lead</button>
   </div>
   <div class="wrap">
@@ -313,6 +320,7 @@ dialog::backdrop{background:rgba(5,15,12,.45)}
       <a href="#inventory" data-view="inventory">Inventory</a>
       <a href="#sellers" data-view="sellers">Sellers</a>
       <a href="#deals" data-view="deals">Deals &amp; commission</a>
+      <a href="#uploads" data-view="uploads">Uploads</a>
       <a href="#market" data-view="market">Market listings</a>
       <a href="#news" data-view="news">Area news</a>
       <a href="#team" data-view="team">Team</a>
@@ -339,7 +347,7 @@ dialog::backdrop{background:rgba(5,15,12,.45)}
 const STAGES = ["New","Contacted","Site Visit","Negotiation","Token Paid","Registered","Lost"];
 const STAGE_COLOR = {"New":"var(--muted)","Contacted":"var(--brand)","Site Visit":"var(--accent)","Negotiation":"var(--warn)","Token Paid":"var(--good)","Registered":"var(--good)","Lost":"var(--bad)"};
 const ACTIVE = ["New","Contacted","Site Visit","Negotiation","Token Paid"];
-const SOURCES = ["99acres","MagicBricks","Housing.com","NoBroker","Facebook / Instagram","Google","WhatsApp","Walk-in","Referral","Hoarding / Flyer","Other"];
+const SOURCES = ["Phone call","99acres","MagicBricks","Housing.com","NoBroker","Facebook / Instagram","Google","WhatsApp","Walk-in","Referral","Hoarding / Flyer","Other"];
 const INTERESTS = ["Plot","Venture","Commercial"];
 const FACING = ["East","West","North","South","North-East","North-West","South-East","South-West"];
 const APPROVALS = ["DTCP","HMDA","RERA","BDA / BMRDA","CMDA","Panchayat","Other","None"];
@@ -351,7 +359,7 @@ const COMM_TYPES = ["Shop","Office","Showroom","Commercial land","Warehouse","Bu
 const ACT_TYPES = ["Call","WhatsApp","Site visit","Meeting","Note"];
 
 /* ---------- state ---------- */
-const S = { leads:[], props:[], ventures:[], sellers:[], agents:[], templates:[], docs:[], settingsList:[], news:[], market:[], db:null, dl:null, assets:null, ai:null, mcp:null, loaded:{leads:false,props:false,ventures:false,sellers:false,agents:false,templates:false,docs:false,settingsList:false,news:false,market:false}, dbState:"connecting", readOnly:false,
+const S = { leads:[], props:[], ventures:[], sellers:[], agents:[], templates:[], docs:[], settingsList:[], news:[], market:[], recordings:[], db:null, dl:null, assets:null, ai:null, mcp:null, loaded:{leads:false,props:false,ventures:false,sellers:false,agents:false,templates:false,docs:false,settingsList:false,news:false,market:false,recordings:false}, dbState:"connecting", readOnly:false,
   view:"today", leadMode:"board", leadQ:"", leadInterest:"", invTab:"Plot", invQ:"", invStatus:"", sellerQ:"", leadAgent:"", teamPeriod:"month", docQ:"", docType:"", docLink:"", tplSel:{}, mkQ:"", mkKind:"", mkPosted:"", mkStatus:"", openMk:null, newsDay:"", newsQ:"", newsCat:"", newsImpact:"", openLead:null, openProp:null, openSeller:null, lb:null };
 
 /* ---------- helpers ---------- */
@@ -412,7 +420,7 @@ function toast(msg){ const r = $("#toastRoot"); r.innerHTML = '<div class="toast
 function armDelete(btn, fn){ if (btn.classList.contains("armed")) { fn(); return; } btn.classList.add("armed"); const old = btn.textContent; btn.textContent = "Tap again to delete"; setTimeout(() => { btn.classList.remove("armed"); btn.textContent = old; }, 4000); }
 
 /* ---------- persistence ---------- */
-const COLL = { leads:"leads", props:"properties", ventures:"ventures", sellers:"sellers", agents:"agents", templates:"templates", docs:"documents", settingsList:"settings", news:"news", market:"market" };
+const COLL = { leads:"leads", props:"properties", ventures:"ventures", sellers:"sellers", agents:"agents", templates:"templates", docs:"documents", settingsList:"settings", news:"news", market:"market", recordings:"recordings" };
 async function save(kind, obj){
   obj.updatedAt = new Date().toISOString();
   const list = S[kind]; const i = list.findIndex(x => x.id === obj.id);
@@ -1234,15 +1242,144 @@ function callsSection(l){
     (c.transcript ? '<details><summary>Full conversation</summary><div class="transcript">' + esc(c.transcript) + '</div></details>' : "") + '</div>').join("") + '</div>';
 }
 
+/* ---------- uploads: call recordings (transcribed by the cloud worker) and photos (read at once) ---------- */
+const AUDIO_RE = /\.(m4a|mp3|amr|aac|3gp|3gpp|opus|ogg|oga|wav|wma|flac|awb|webm|caf|mp4)$/i;
+const isAudioFile = f => /^audio\//.test(f.type) || (AUDIO_RE.test(f.name) && !/^image\//.test(f.type));
+const isImageFile = f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name);
+const REC_MAX = 14 * 1024 * 1024;
+const REC_LABEL = { pending:"Waiting", processing:"Transcribing", done:"Done", failed:"Failed" };
+const recSorted = () => [...S.recordings].sort((a,b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt)));
+function toB64(buf){ let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+async function fireWorker(){
+  const tid = ST().recordingTriggerId; if (!tid || !S.mcp) return false;
+  try { await S.mcp.callTool("Claude Code Remote", "fire_trigger", { trigger_id:tid, text:"New call recordings were uploaded in Bhoomi Desk. Process the pending ones." }); return true; }
+  catch (e) { return false; }
+}
+function openUploadDialog(){
+  if (S.readOnly) return;
+  const dlg = $("#dlg");
+  dlg.innerHTML = '<form class="form" id="upForm" novalidate><div class="fh"><h3>Upload call or photo</h3><button class="btn sm ghost" type="button" data-close aria-label="Close">✕</button></div><div class="fb">' +
+    '<label class="full">Call recordings, WhatsApp voice notes or photos<input type="file" id="upFiles" multiple accept="audio/*,image/*,.m4a,.mp3,.amr,.aac,.3gp,.opus,.ogg,.wav"></label>' +
+    '<div class="full muted" id="upInfo" style="grid-column:1/-1;font-size:12.5px">Recordings: Claude transcribes the Telugu and English conversation and adds the buyer or seller in a few minutes. Photos (visiting cards, plot boards, documents, WhatsApp screenshots) are read straight away.</div>' +
+    '<label>This person is<select id="upRole"><option value="">Let Claude decide</option><option value="buyer">A buyer</option><option value="seller">A seller / owner</option></select></label>' +
+    '<label>Their mobile (if known)<input id="upPhone" type="tel" placeholder="Helps match an existing lead"></label>' +
+    '<label class="full">Note (optional)<input id="upNote" placeholder="e.g. Called from Guntur about Chirala beach plots"></label>' +
+    '<div class="err" id="formErr" hidden></div><div class="full muted" id="upProg" style="grid-column:1/-1"></div></div>' +
+    '<div class="ff"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" id="upGo">Upload</button></div></form>';
+  if (!dlg.open) dlg.showModal();
+  dlg.querySelectorAll("[data-close]").forEach(b => b.onclick = () => dlg.close());
+  $("#upFiles").onchange = e => { const fs = [...e.target.files]; const a = fs.filter(isAudioFile).length, i = fs.filter(isImageFile).length; $("#upInfo").textContent = [a ? a + " recording" + (a > 1 ? "s" : "") + ": transcribed by Claude in the cloud, ready in a few minutes" : "", i ? i + " photo" + (i > 1 ? "s" : "") + ": read now" : "", fs.length - a - i ? (fs.length - a - i) + " file(s) skipped: not audio or a photo" : ""].filter(Boolean).join(" · "); };
+  $("#upForm").onsubmit = async ev => {
+    ev.preventDefault(); formErr("");
+    const files = [...($("#upFiles").files || [])], audios = files.filter(isAudioFile), images = files.filter(f => isImageFile(f) && !isAudioFile(f));
+    if (!audios.length && !images.length) return formErr("Choose at least one recording or photo.");
+    const hints = { role:$("#upRole").value, phone:last10($("#upPhone").value), note:$("#upNote").value.trim() };
+    if (audios.length && !S.assets) return formErr("Uploading recordings needs this page open in claude.ai, signed in as its owner.");
+    const big = audios.filter(f => f.size > REC_MAX);
+    if (big.length) return formErr(big.map(f => f.name).join(", ") + ": over 14 MB. Split the recording or save it at a lower quality, then upload again.");
+    const btn = $("#upGo"); btn.disabled = true;
+    let n = 0;
+    for (const f of audios) {
+      $("#upProg").textContent = "Uploading " + f.name + "…";
+      try {
+        const json = JSON.stringify({ bhoomiAudio:1, name:f.name, mime:f.type || "", size:f.size, b64:toB64(await f.arrayBuffer()) });
+        const r = await S.assets.upload(new Blob([json], { type:"application/json" }), { type:"application/json" });
+        await save("recordings", { id:uid(), status:"pending", assetId:r.id, fileName:f.name.slice(0, 120), mime:f.type || "", size:f.size, uploadedAt:new Date().toISOString(), fileDate:f.lastModified ? new Date(f.lastModified).toISOString() : "", roleHint:hints.role, phoneHint:hints.phone, note:hints.note });
+        n++;
+      } catch (e) { btn.disabled = false; return formErr(f.name + ": " + uploadMsg(e)); }
+    }
+    let fired = false;
+    if (n) { $("#upProg").textContent = "Starting the transcription…"; fired = await fireWorker(); }
+    dlg.close();
+    if (n) toast(n + " recording" + (n > 1 ? "s" : "") + " uploaded. " + (fired ? "Claude is transcribing; details appear in Uploads in a few minutes." : "They'll be transcribed at the next scheduled run."));
+    if (images.length) analysePhotos(images, hints);
+    else if (n) location.hash = "#uploads";
+  };
+}
+const PHOTO_JSON = '{"kind":"buyer"|"seller"|"listing"|"other","summary":"one or two sentences on what the photo shows","person":{"name":"","phone":"10-digit Indian mobile or empty","town":""},"buyer":{"budgetLakhs":number|null,"preferredSites":["areas or ventures wanted"],"interest":"Plot"|"Venture"|"Commercial","sizeWanted":"","facingPref":one of ' + JSON.stringify(["Any", ...FACING]) + ',"timeline":one of ' + JSON.stringify(["", ...TIMELINES]) + '},"property":{"kind":"Plot"|"Commercial","location":"village/area","district":"","address":"","surveyNo":"","plotNo":"","area":number|null,"areaUnit":one of ' + JSON.stringify(UNITS) + ',"length":number|null,"breadth":number|null,"facing":one of ' + JSON.stringify(["", ...FACING]) + ',"roadWidth":number|null,"priceLakhs":number|null,"approval":one of ' + JSON.stringify(["", ...APPROVALS]) + ',"approvalNo":""},"notes":"anything else useful"}';
+async function analysePhotos(files, hints){
+  const lim = S.ai ? await S.ai.limits().catch(() => null) : null;
+  if (!lim?.images) { toast("Reading photos needs this page open in claude.ai while you're signed in."); return; }
+  const pics = files.filter(f => f.size <= lim.images.maxInputBytes).slice(0, Math.min(4, lim.images.maxCount));
+  if (!pics.length) { toast("These photos are too large to read. Take a normal phone photo or screenshot."); return; }
+  toast("Reading " + pics.length + " photo" + (pics.length > 1 ? "s" : "") + "…");
+  let r;
+  try {
+    r = await S.ai.json("These photos were uploaded to the CRM of a real-estate broker in Andhra Pradesh, India. They may be a visiting card, a plot or venture sign board, a land document, a layout plan, or a WhatsApp chat screenshot, with Telugu and English text. Read all text (translate Telugu to English) and decide whether this is about a BUYER looking for property, a SELLER/OWNER offering property, a public LISTING/advert, or OTHER." + (hints.role ? " The broker says this person is a " + hints.role + "." : "") + (hints.phone ? " Their mobile: " + hints.phone + "." : "") + (hints.note ? " Broker's note: " + hints.note + "." : "") + " Reply with only JSON shaped like " + PHOTO_JSON + ". Never guess a phone number, price or approval number that isn't shown.", { images:pics, modelTier:"default" });
+  } catch (e) { toast(aiErr(e)); return; }
+  const kind = hints.role || (["buyer","seller","listing"].includes(r?.kind) ? r.kind : "other");
+  const shots = [];
+  if (S.assets) for (const f of pics) { try { const b = await shrinkImage(f).catch(() => f); const up = await S.assets.upload(b, { type:b.type || "image/jpeg" }); shots.push({ id:up.id, type:"image", name:f.name }); } catch {} }
+  photoChoice(r || {}, kind, shots, hints);
+}
+function photoChoice(r, kind, shots, hints){
+  const dlg = $("#dlg"); const p = r.property || {}, pe = r.person || {}, bu = r.buyer || {};
+  const line = [pe.name, pe.phone || hints.phone, pe.town, p.location, num(p.area) ? p.area + " " + (p.areaUnit || "") : "", num(p.priceLakhs) ? "₹" + p.priceLakhs + " L" : "", num(bu.budgetLakhs) ? "budget ₹" + bu.budgetLakhs + " L" : ""].filter(Boolean).join(" · ");
+  const label = { buyer:"a buyer", seller:"a seller with property", listing:"a property advert / listing", other:"not clearly a buyer or seller" }[kind];
+  dlg.innerHTML = '<div class="form"><div class="fh"><h3>Photo read</h3><button class="btn sm ghost" type="button" data-close aria-label="Close">✕</button></div><div class="fb" style="display:flex;flex-direction:column">' +
+    (shots.length ? '<div class="gallery">' + shots.map(s => '<div class="thumb"><img src="' + esc(mediaURL(s)) + '" alt=""></div>').join("") + '</div>' : "") +
+    '<p style="margin:0"><b>Claude thinks this is ' + esc(label) + '.</b> ' + esc(r.summary || "") + '</p>' + (line ? '<p class="muted" style="margin:0;font-size:13px">' + esc(line) + '</p>' : "") + (r.notes ? '<p class="muted" style="margin:0;font-size:12.5px">' + esc(r.notes) + '</p>' : "") +
+    '<p class="muted" style="margin:0;font-size:12.5px">Choose where to save it. The form opens filled in so you can check it first.</p></div>' +
+    '<div class="ff"><button class="btn" type="button" data-close>Cancel</button><button class="btn' + (kind === "listing" ? " primary" : "") + '" type="button" data-pc="listing">Market listing</button><button class="btn' + (kind === "buyer" ? " primary" : "") + '" type="button" data-pc="buyer">Buyer lead</button><button class="btn' + (kind === "seller" || kind === "other" ? " primary" : "") + '" type="button" data-pc="seller">Seller + property</button></div></div>';
+  if (!dlg.open) dlg.showModal();
+  let chosen = false;
+  dlg.querySelectorAll("[data-close]").forEach(b => b.onclick = () => dlg.close());
+  dlg.addEventListener("close", () => { if (!chosen) shots.forEach(s => S.assets?.delete(s.id).catch(() => {})); }, { once:true });
+  const notes = [r.summary, r.notes, hints.note].filter(Boolean).join("\n");
+  const phone = digits(pe.phone).length >= 10 ? last10(pe.phone) : hints.phone || "";
+  const prop = { location:p.location || "", district:p.district || "", address:p.address || "", surveyNo:p.surveyNo || "", plotNo:p.plotNo || "", area:num(p.area) || "", areaUnit:UNITS.includes(p.areaUnit) ? p.areaUnit : "sq.yd", length:num(p.length) || "", breadth:num(p.breadth) || "", facing:FACING.includes(p.facing) ? p.facing : "", roadWidth:num(p.roadWidth) || "", price:num(p.priceLakhs) ? Math.round(num(p.priceLakhs) * 1e5) : 0, approval:APPROVALS.includes(p.approval) ? p.approval : "None", approvalNo:p.approvalNo || "", status:"Available" };
+  dlg.querySelectorAll("[data-pc]").forEach(b => b.onclick = () => {
+    const c = b.dataset.pc; chosen = true; dlg.close();
+    setTimeout(() => {
+      if (c === "buyer") { shots.forEach(s => S.assets?.delete(s.id).catch(() => {})); openForm("leads", null, { stage:"New", source:"Other", facingPref:FACING.includes(bu.facingPref) ? bu.facingPref : "Any", nextFollowUp:todayISO(), name:pe.name || "", phone, location:pe.town || "", preferredSites:(Array.isArray(bu.preferredSites) ? bu.preferredSites : []).join(", "), budget:num(bu.budgetLakhs) ? Math.round(num(bu.budgetLakhs) * 1e5) : 0, interest:INTERESTS.includes(bu.interest) ? bu.interest : "Plot", sizeWanted:bu.sizeWanted || "", timeline:TIMELINES.includes(bu.timeline) ? bu.timeline : "", notes }); }
+      else if (c === "seller") openForm("sellerNew", null, { sellerType:"Owner", ptype:p.kind === "Commercial" ? "Commercial" : "Plot / land", subtype:"Shop", dealType:"Sale", ...prop, notes:"", media:shots, _seller:{ name:pe.name || "", phone, village:pe.town || p.location || "", address:"", notes } });
+      else mkReview([{ ...mkFromAI({ source:"Other", kind:p.kind === "Commercial" ? "Commercial" : "Plot", postedBy:"Not known", location:p.location, district:p.district, area:p.area, areaUnit:p.areaUnit, priceLakhs:p.priceLakhs, facing:p.facing, approval:p.approval, approvalNo:p.approvalNo, contactName:pe.name, phone, notes }) }], { what:"photos", shots });
+    }, 0);
+  });
+}
+async function playRecording(r){
+  const bar = $("#recPlayer"); if (!bar) return;
+  bar.hidden = false; bar.innerHTML = '<span class="muted">Loading ' + esc(r.fileName) + '…</span>';
+  try {
+    const res = await fetch("/_blob/" + r.assetId); if (!res.ok) throw new Error("missing");
+    const d = await res.json(); const bin = atob(d.b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u], { type:d.mime || "audio/mp4" }));
+    bar.innerHTML = '<b style="font-size:13px">' + esc(r.fileName) + '</b><audio controls autoplay src="' + url + '" style="flex:1;min-width:200px"></audio><button class="btn sm ghost" type="button" data-act="recStop" aria-label="Close player">✕</button>';
+    const au = bar.querySelector("audio"); au.onerror = () => { bar.innerHTML = '<span class="muted">This phone format (' + esc((r.fileName.split(".").pop() || "").toUpperCase()) + ') can\'t be played in the browser. The transcript is still available.</span><button class="btn sm ghost" type="button" data-act="recStop">✕</button>'; };
+  } catch { bar.innerHTML = '<span class="muted">Couldn\'t load this recording.</span><button class="btn sm ghost" type="button" data-act="recStop">✕</button>'; }
+}
+function recResult(r){
+  const x = r.result || {};
+  const b = [];
+  if (x.leadId && S.leads.find(l => l.id === x.leadId)) b.push('<button class="linkbtn" type="button" data-openlead="' + esc(x.leadId) + '">Buyer: ' + esc(S.leads.find(l => l.id === x.leadId).name) + '</button>');
+  if (x.sellerId && sellerById(x.sellerId)) b.push('<button class="linkbtn" type="button" data-openseller="' + esc(x.sellerId) + '">Seller: ' + esc(sellerById(x.sellerId).name) + '</button>');
+  if (x.propertyId && propById(x.propertyId)) b.push('<button class="linkbtn" type="button" data-openprop="' + esc(x.propertyId) + '">' + esc(propTitle(propById(x.propertyId))) + '</button>');
+  return b.join("<br>") || (r.status === "done" ? '<span class="muted">' + esc(x.kind === "other" ? "Not a property call; nothing added" : "—") + '</span>' : "");
+}
+function viewUploads(){
+  const L = recSorted(); const ro = S.readOnly ? " disabled" : "";
+  const busy = L.filter(r => r.status === "pending" || r.status === "processing").length;
+  const ready = !!ST().recordingTriggerId;
+  return '<div class="pagehead"><h2>Uploads</h2><span class="muted">' + L.length + ' recordings' + (busy ? ' · ' + busy + ' in progress' : "") + '</span><div class="sub">Upload call recordings, WhatsApp voice notes or photos. Claude transcribes Telugu and English calls and adds each person to Leads (buyers) or Sellers (with their property). Photos are read straight away.</div></div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" data-act="upload"' + ro + '>+ Upload call or photo</button>' + (busy ? '<button class="btn" type="button" data-act="recKick"' + ro + '>Check for waiting recordings now</button>' : "") + '</div>' +
+    (!ready ? '<div class="banner"><p>Recording transcription isn\'t switched on yet. Photos still work.</p></div>' : "") +
+    '<div class="banner" id="recPlayer" hidden></div>' +
+    (L.length ? '<div class="tablewrap"><table><thead><tr><th>Recording</th><th>Uploaded</th><th>Status</th><th>Added to</th><th>What was said</th><th></th></tr></thead><tbody>' +
+      L.map(r => '<tr><td><b>' + esc(r.fileName) + '</b><div class="muted" style="font-size:12px">' + esc([r.size ? (r.size / 1048576).toFixed(1) + " MB" : "", r.durationSec ? Math.max(1, Math.round(r.durationSec / 60)) + " min" : "", r.roleHint ? "said: " + r.roleHint : ""].filter(Boolean).join(" · ")) + '</div></td><td class="num">' + esc(fmtDT(r.uploadedAt)) + '</td><td><span class="chip rec-' + esc(r.status) + '">' + esc(REC_LABEL[r.status] || r.status) + '</span>' + (r.error ? '<div class="err" style="font-size:12px;white-space:normal;max-width:220px">' + esc(r.error) + '</div>' : "") + '</td><td style="white-space:normal">' + recResult(r) + '</td>' +
+        '<td style="white-space:normal;min-width:260px;max-width:460px">' + (r.summary ? esc(r.summary) : '<span class="muted">' + (r.status === "done" ? "—" : "Appears when transcribed") + '</span>') + (r.transcript ? '<details><summary>Full conversation</summary><div class="transcript">' + esc(r.transcript) + '</div></details>' : "") + '</td>' +
+        '<td style="white-space:nowrap"><button class="btn sm" type="button" data-recplay="' + esc(r.id) + '">Play</button> ' + (r.status === "failed" || r.status === "done" ? '<button class="btn sm" type="button" data-recretry="' + esc(r.id) + '"' + ro + '>' + (r.status === "failed" ? "Retry" : "Redo") + '</button> ' : "") + '<button class="btn sm danger" type="button" data-recdel="' + esc(r.id) + '"' + ro + '>Delete</button></td></tr>').join("") + '</tbody></table></div>'
+    : '<div class="empty">No recordings yet. Tap “Upload call or photo” and choose a call recording from your phone (m4a, mp3, amr, opus or wav, up to 14 MB).</div>');
+}
+
 /* ---------- render: shell ---------- */
 function render(){
   document.querySelectorAll("nav.tabs a").forEach(a => { if (a.dataset.view === S.view) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
-  $("#addBtn").textContent = S.view === "inventory" ? (S.invTab === "Venture" ? "+ Add venture" : S.invTab === "Commercial" ? "+ Add commercial" : "+ Add plot") : S.view === "sellers" ? "+ Add seller" : S.view === "team" ? "+ Add agent" : S.view === "documents" ? "+ Add document" : S.view === "settings" ? "+ Add template" : S.view === "market" ? "+ Add listing" : "+ Add lead";
+  $("#addBtn").textContent = S.view === "inventory" ? (S.invTab === "Venture" ? "+ Add venture" : S.invTab === "Commercial" ? "+ Add commercial" : "+ Add plot") : S.view === "sellers" ? "+ Add seller" : S.view === "team" ? "+ Add agent" : S.view === "documents" ? "+ Add document" : S.view === "settings" ? "+ Add template" : S.view === "market" ? "+ Add listing" : S.view === "uploads" ? "+ Add lead" : "+ Add lead";
   $("#addBtn").disabled = S.readOnly;
   const app = $("#app");
   let html = banners();
   if (!Object.values(S.loaded).every(Boolean) && S.dbState !== "slow") html += '<div class="empty">Loading your records…</div>';
-  else html += ({ today:viewToday, leads:viewLeads, inventory:viewInventory, sellers:viewSellers, deals:viewDeals, market:viewMarket, news:viewNews, team:viewTeam, documents:viewDocuments, settings:viewSettings }[S.view] || viewToday)();
+  else html += ({ today:viewToday, leads:viewLeads, inventory:viewInventory, sellers:viewSellers, deals:viewDeals, uploads:viewUploads, market:viewMarket, news:viewNews, team:viewTeam, documents:viewDocuments, settings:viewSettings }[S.view] || viewToday)();
   app.innerHTML = html;
   renderDrawer();
 }
@@ -1300,6 +1437,7 @@ function viewToday(){
     '</section>' +
     '<div style="display:flex;flex-direction:column;gap:18px;min-width:0">' +
       (newsDays()[0] ? '<section class="panel"><div class="phead"><h3>Area news</h3><a class="btn sm" href="#news">Open</a></div>' + (newsDays()[0].headline ? '<p style="margin:0;font-weight:600">' + esc(newsDays()[0].headline) + '</p>' : "") + '<ul class="hl" style="font-size:13px">' + (newsDays()[0].highlights || []).slice(0, 3).map(h => '<li>' + esc(h) + '</li>').join("") + '</ul><span class="muted" style="font-size:12px">' + esc(fmtDate(newsDays()[0].id)) + ' · ' + (newsDays()[0].items || []).length + ' items</span></section>' : "") +
+      (S.recordings.length ? (() => { const L = recSorted(); const busy = L.filter(r => r.status === "pending" || r.status === "processing").length; return '<section class="panel"><div class="phead"><h3>Uploaded calls</h3><a class="btn sm" href="#uploads">Open</a></div>' + (busy ? '<div class="muted" style="font-size:13px">' + busy + ' recording' + (busy > 1 ? "s" : "") + ' being transcribed…</div>' : "") + '<div class="rows">' + L.filter(r => r.status === "done").slice(0, 3).map(r => '<div class="row" style="cursor:default"><span class="chip rec-done">Done</span><div style="min-width:0"><div class="who">' + recResult(r) + '</div><div class="what">' + esc(r.summary || r.fileName) + '</div></div><span></span></div>').join("") + '</div></section>'; })() : "") +
       '<section class="panel"><h3>Hot leads</h3>' + (hot.length ? '<div class="rows">' + hot.map(({ l, sc }) => '<div class="row" data-lead="' + esc(l.id) + '"><span class="chip heat Hot">' + (sc.ai ? "✦ " : "") + sc.score + '</span><div style="min-width:0"><div class="who">' + esc(l.name) + '</div><div class="what">' + esc(sc.ai ? (sc.nextAction || sc.aiReason || "") : sc.reasons.slice(0,2).join(" · ")) + '</div></div><span class="chip ' + interestCls(l.interest) + '">' + esc(l.stage) + '</span></div>').join("") + '</div>' : '<div class="empty">No hot leads right now. Leads turn hot with a near timeline, recent contact, site visits and a matching property.</div>') + '</section>' +
       (sugg.length ? '<section class="panel"><h3>Suggested to share</h3><div class="rows">' + sugg.map(({ l, m }) => '<div class="row" data-lead="' + esc(l.id) + '"><span class="chip">' + esc(inr(m.price)) + '</span><div style="min-width:0"><div class="who">' + esc(propTitle(m)) + ' → ' + esc(l.name) + '</div><div class="what">' + esc(matchInfo(l, m).why.join(", ")) + '</div></div><a class="btn sm wa" target="_blank" rel="noopener" data-share="' + esc(m.id) + '" data-sharelead="' + esc(l.id) + '" href="' + esc(waLink(l.phone, shareMsg(l, m))) + '">Share</a></div>').join("") + '</div></section>' : "") +
       '<section class="panel"><h3>Pipeline by stage</h3><div class="bars">' + stc.map(([k,n]) => '<div class="barrow"><span class="k">' + esc(k) + '</span><div class="track"><div class="fill" style="width:' + (n/stmax*100) + '%;background:' + STAGE_COLOR[k] + '"></div></div><span class="n">' + n + '</span></div>').join("") + '</div></section>' +
@@ -1476,7 +1614,7 @@ function sellerDrawerHTML(s){
       '<div class="dsec"><span class="lbl">Details</span><div class="detailkv"><div style="grid-column:1/-1"><span>Address</span>' + esc(s.address || "—") + '</div><div><span>Village / city</span>' + esc(s.village || "—") + '</div><div><span>Documents</span>' + esc(s.documents || "—") + '</div><div style="grid-column:1/-1"><span>Notes</span>' + esc(s.notes || "—") + '</div></div></div>' +
       '<div class="dsec"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="lbl" style="margin-right:auto">Properties (' + ps.length + ')</span><button class="btn sm" type="button" data-act="addPropFor" data-kind="Plot"' + ro + '>+ Plot</button><button class="btn sm" type="button" data-act="addPropFor" data-kind="Commercial"' + ro + '>+ Commercial</button></div>' +
         (ps.length ? ps.map(p => { const im = firstImg(p); return '<div class="prow" data-openprop="' + esc(p.id) + '">' + (im ? '<img class="cthumb" src="' + esc(mediaURL(im)) + '" alt="">' : '<span class="cthumb"></span>') + '<div style="min-width:0"><b>' + esc(propTitle(p)) + '</b><small>' + esc([inr(p.price), sqft(p) ? areaAll(sqft(p))[0] : "", dimText(p), p.facing].filter(x => x && x !== "—").join(" · ")) + '</small></div><span class="chip ' + esc(p.status) + '">' + esc(p.status) + '</span></div>'; }).join("") : '<div class="empty" style="padding:12px">No properties yet. Add this seller\'s plot with its location, measurements and photos.</div>') + '</div>' +
-      tplPicker(s, ps[0], "Seller", "s") + docsSection("seller", s.id) +
+      callsSection(s) + tplPicker(s, ps[0], "Seller", "s") + docsSection("seller", s.id) +
       (S.readOnly ? "" : '<div><button class="btn sm danger" data-act="delSeller" type="button">Delete seller</button></div>') +
     '</div></aside>';
 }
@@ -1790,10 +1928,10 @@ function openForm(kind, rec, preset){
   const store = ["leads","ventures","sellers","agents","templates","market"].includes(kind) ? kind : "props";
   const title = { leads:"lead", Plot:"plot", Commercial:"commercial property", ventures:"venture", sellers:"seller", sellerNew:"seller", agents:"agent", templates:"template", market:"listing" }[kind];
   const hasMedia = spec.some(f => f.type === "media");
-  F = hasMedia ? { media:(rec.media || []).map(m => ({ ...m })), added:[], removed:[] } : null;
+  F = hasMedia ? { media:(rec.media || []).map(m => ({ ...m })), added:isNew ? (rec.media || []).map(m => m.id).filter(Boolean) : [], removed:[] } : null;
   let saved = false;
   const dlg = $("#dlg");
-  const cell = f => { const h = fieldHTML(f, rec[f.k]); return f.grp ? '<div style="display:contents" data-grp="' + f.grp + '"' + (f.only ? ' data-only="' + f.only + '"' : "") + '>' + h + '</div>' : h; };
+  const cell = f => { const h = fieldHTML(f, f.pre === "fs_" && rec._seller ? rec._seller[f.k] : rec[f.k]); return f.grp ? '<div style="display:contents" data-grp="' + f.grp + '"' + (f.only ? ' data-only="' + f.only + '"' : "") + '>' + h + '</div>' : h; };
   dlg.innerHTML = '<form class="form" method="dialog" id="recForm" novalidate><div class="fh"><h3>' + (isNew ? "Add " : "Edit ") + title + (combined ? " and property" : "") + '</h3><button class="btn sm ghost" type="button" data-close aria-label="Close">✕</button></div>' +
     '<div class="fb">' + spec.map(cell).join("") + '<div class="err" id="formErr" hidden></div></div>' +
     '<div class="ff">' + (!isNew ? '<button class="btn danger" type="button" id="formDel" style="margin-right:auto">Delete</button>' : "") + '<button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" id="formSave">' + (isNew ? "Save " + title : "Save changes") + '</button></div></form>';
@@ -1847,6 +1985,7 @@ function openForm(kind, rec, preset){
       const sv = readFields(sf);
       if (!sv.name || digits(sv.phone).length < 10) { formErr("Enter the seller's name and a 10-digit mobile number."); $("#fs_name").focus(); return; }
       const seller = { ...sv, id:uid(), createdAt:now };
+      delete rec._seller;
       const ptype = $("#fs_ptype").value, pk = ptype.startsWith("Plot") ? "Plot" : ptype === "Commercial" ? "Commercial" : "";
       saved = true;
       save("sellers", seller);
@@ -1926,14 +2065,15 @@ async function exportSheet(){
 }
 
 /* ---------- events ---------- */
-function route(){ const h = location.hash.slice(1); S.view = ["today","leads","inventory","sellers","deals","market","news","team","documents","settings"].includes(h) ? h : "today"; render(); }
+function route(){ const h = location.hash.slice(1); S.view = ["today","leads","inventory","sellers","deals","uploads","market","news","team","documents","settings"].includes(h) ? h : "today"; render(); }
 window.addEventListener("hashchange", route);
 $("#exportBtn").addEventListener("click", exportSheet);
+$("#uploadBtn").addEventListener("click", () => openUploadDialog());
 $("#addBtn").addEventListener("click", () => {
   if (S.view === "inventory") openForm(S.invTab === "Venture" ? "ventures" : S.invTab); else if (S.view === "sellers") openForm("sellerNew"); else if (S.view === "team") openForm("agents"); else if (S.view === "documents") openDocForm(); else if (S.view === "settings") openForm("templates"); else if (S.view === "market") openForm("market"); else openForm("leads");
 });
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-act],[data-lead],[data-prop],[data-venture],[data-mode],[data-inv],[data-openprop],[data-openseller],[data-openlead],[data-lb],[data-period],[data-agent],[data-viewdoc],[data-dldoc],[data-editdoc],[data-adddoc],[data-edittpl],[data-share],[data-logwa],[data-newsday],[data-newscat],[data-mk],[data-mkstatus],[data-mkshot]");
+  const t = e.target.closest("[data-act],[data-lead],[data-prop],[data-venture],[data-mode],[data-inv],[data-openprop],[data-openseller],[data-openlead],[data-lb],[data-period],[data-agent],[data-viewdoc],[data-dldoc],[data-editdoc],[data-adddoc],[data-edittpl],[data-share],[data-logwa],[data-newsday],[data-newscat],[data-mk],[data-mkstatus],[data-mkshot],[data-recplay],[data-recretry],[data-recdel]");
   if (!t || (t.closest("#dlg") && !t.dataset.act)) return;
   const act = t.dataset.act;
   if (act === "lbClose") { if (t.classList.contains("lightbox") && e.target !== t) return; S.lb = null; renderLB(); return; }
@@ -1963,6 +2103,12 @@ document.addEventListener("click", e => {
   if (act === "sheetImport") { sheetImport(false); return; }
   if (act === "sheetSync") { sheetImport(true); return; }
   if (act === "addTpl") { openForm("templates"); return; }
+  if (act === "upload") { openUploadDialog(); return; }
+  if (act === "recStop") { const b = $("#recPlayer"); if (b) { b.innerHTML = ""; b.hidden = true; } return; }
+  if (act === "recKick") { fireWorker().then(ok => toast(ok ? "Asked Claude to process waiting recordings" : "Couldn't start it now; the scheduled run will pick them up")); return; }
+  if (t.dataset.recplay) { const r = S.recordings.find(x => x.id === t.dataset.recplay); if (r) playRecording(r); return; }
+  if (t.dataset.recretry) { const r = S.recordings.find(x => x.id === t.dataset.recretry); if (r && !S.readOnly) { save("recordings", { ...r, status:"pending", error:"", redo:r.status === "done" }); fireWorker().then(ok => toast(ok ? "Sent back to Claude" : "Queued for the next scheduled run")); } return; }
+  if (t.dataset.recdel) { armDelete(t, () => { const r = S.recordings.find(x => x.id === t.dataset.recdel); if (r) { if (r.assetId) S.assets?.delete(r.assetId).catch(() => {}); remove("recordings", r.id); } toast("Recording deleted"); }); return; }
   if (t.dataset.mk) { openDrawer("mk", t.dataset.mk); return; }
   if (t.dataset.mkstatus) { const m = S.market.find(x => x.id === S.openMk); if (m && !S.readOnly) save("market", { ...m, status:t.dataset.mkstatus }); return; }
   if (t.dataset.mkshot) { const m = S.market.find(x => x.id === S.openMk); if (m) { S.lb = { items:m.shots || [], i:+t.dataset.mkshot }; renderLB(); } return; }

@@ -16,6 +16,8 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 
@@ -59,6 +61,25 @@ def parse_filename(stem):
     return phone, name, when
 
 
+def ffmpeg_exe():
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except ImportError:
+        sys.exit("Missing package. Run:  pip install imageio-ffmpeg")
+
+
+def decode(path, ffmpeg):
+    """Decode any audio format to 16 kHz mono samples (avoids PyAV version problems)."""
+    import numpy as np
+    raw = subprocess.run([ffmpeg, "-nostdin", "-loglevel", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", "16000", "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.float32)
+
+
 def load_existing(out_path):
     if os.path.exists(out_path):
         try:
@@ -82,8 +103,8 @@ def main():
     ap = argparse.ArgumentParser(description="Transcribe call recordings for Bhoomi Desk.")
     ap.add_argument("folder", help="Folder with the call recordings")
     ap.add_argument("--out", help=f"Output file (default: {OUT_NAME} inside the folder)")
-    ap.add_argument("--model", default="medium", help="Speech model: small (fast), medium (default), large-v3 (best for Telugu, slow)")
-    ap.add_argument("--language", default=None, help="te for Telugu, en for English; leave out to detect automatically")
+    ap.add_argument("--model", default="large-v3-turbo", help="Speech model: large-v3-turbo (default), small (faster, rougher), large-v3 (slowest)")
+    ap.add_argument("--language", default=None, help="Leave out to detect automatically (best for Telugu-English mix); te forces Telugu")
     ap.add_argument("--limit", type=int, default=0, help="Stop after this many new files (0 = all)")
     ap.add_argument("--fake", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
@@ -114,7 +135,8 @@ def main():
         try:
             from faster_whisper import WhisperModel
         except ImportError:
-            sys.exit("Missing package. Run:  pip install faster-whisper")
+            sys.exit("Missing package. Run:  pip install faster-whisper imageio-ffmpeg")
+        ffmpeg = ffmpeg_exe()
         print(f"Loading the '{args.model}' speech model (the first time it downloads, which can take a few minutes)...")
         model = WhisperModel(args.model, device="cpu", compute_type="int8")
 
@@ -130,9 +152,10 @@ def main():
             if args.fake:
                 text, lang, dur = f"Fake transcript for {stem}. Customer wants a 200 sq yd plot in Chirala, budget 30 lakhs.", "en", 60.0
             else:
-                segments, info = model.transcribe(path, language=args.language, vad_filter=True, beam_size=5)
-                text = " ".join(s.text.strip() for s in segments).strip()
-                lang, dur = info.language, round(info.duration or 0, 1)
+                audio = decode(path, ffmpeg)
+                segments, info = model.transcribe(audio, language=args.language, vad_filter=True, beam_size=5)
+                text = "\n".join(s.text.strip() for s in segments).strip()
+                lang, dur = info.language, round(len(audio) / 16000, 1)
         except Exception as e:  # keep going with the other files
             print(f"failed ({e})")
             continue
