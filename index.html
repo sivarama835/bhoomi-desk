@@ -1365,7 +1365,12 @@ function recResult(r){
   if (x.leadId && S.leads.find(l => l.id === x.leadId)) b.push('<button class="linkbtn" type="button" data-openlead="' + esc(x.leadId) + '">Buyer: ' + esc(S.leads.find(l => l.id === x.leadId).name) + '</button>');
   if (x.sellerId && sellerById(x.sellerId)) b.push('<button class="linkbtn" type="button" data-openseller="' + esc(x.sellerId) + '">Seller: ' + esc(sellerById(x.sellerId).name) + '</button>');
   if (x.propertyId && propById(x.propertyId)) b.push('<button class="linkbtn" type="button" data-openprop="' + esc(x.propertyId) + '">' + esc(propTitle(propById(x.propertyId))) + '</button>');
-  return b.join("<br>") || (r.status === "done" ? '<span class="muted">' + esc(x.kind === "other" ? "Not a property call; nothing added" : "—") + '</span>' : "");
+  let html = b.join("<br>") || (r.status === "done" ? '<span class="muted">' + esc(x.kind === "other" ? "Not a property call; nothing added" : x.kind === "unsure" ? "Claude couldn't tell who is buying or selling. Which is it?" : "—") + '</span>' : "");
+  if (r.status === "done" && !S.readOnly) {
+    const opts = [["buyer", x.kind === "unsure" ? "Buyer" : "Actually a buyer"], ["seller", x.kind === "unsure" ? "Seller" : "Actually a seller"]].filter(([k]) => k !== x.kind);
+    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' + opts.map(([k, l]) => '<button class="btn sm" type="button" data-recrole="' + k + '" data-rid="' + esc(r.id) + '">' + l + '</button>').join("") + '</div>';
+  }
+  return html;
 }
 function viewUploads(){
   const L = recSorted(); const ro = S.readOnly ? " disabled" : "";
@@ -2084,7 +2089,7 @@ $("#addBtn").addEventListener("click", () => {
   if (S.view === "inventory") openForm(S.invTab === "Venture" ? "ventures" : S.invTab); else if (S.view === "sellers") openForm("sellerNew"); else if (S.view === "team") openForm("agents"); else if (S.view === "documents") openDocForm(); else if (S.view === "settings") openForm("templates"); else if (S.view === "market") openForm("market"); else openForm("leads");
 });
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-act],[data-lead],[data-prop],[data-venture],[data-mode],[data-inv],[data-openprop],[data-openseller],[data-openlead],[data-lb],[data-period],[data-agent],[data-viewdoc],[data-dldoc],[data-editdoc],[data-adddoc],[data-edittpl],[data-share],[data-logwa],[data-newsday],[data-newscat],[data-mk],[data-mkstatus],[data-mkshot],[data-recplay],[data-recretry],[data-recdel]");
+  const t = e.target.closest("[data-act],[data-lead],[data-prop],[data-venture],[data-mode],[data-inv],[data-openprop],[data-openseller],[data-openlead],[data-lb],[data-period],[data-agent],[data-viewdoc],[data-dldoc],[data-editdoc],[data-adddoc],[data-edittpl],[data-share],[data-logwa],[data-newsday],[data-newscat],[data-mk],[data-mkstatus],[data-mkshot],[data-recplay],[data-recretry],[data-recdel],[data-recrole]");
   if (!t || (t.closest("#dlg") && !t.dataset.act)) return;
   const act = t.dataset.act;
   if (act === "lbClose") { if (t.classList.contains("lightbox") && e.target !== t) return; S.lb = null; renderLB(); return; }
@@ -2117,6 +2122,7 @@ document.addEventListener("click", e => {
   if (act === "upload") { openUploadDialog(); return; }
   if (act === "recStop") { const b = $("#recPlayer"); if (b) { b.innerHTML = ""; b.hidden = true; } return; }
   if (act === "recKick") { fireWorker().then(ok => toast(ok ? "Asked Claude to process waiting recordings" : "Couldn't start it now; the scheduled run will pick them up")); return; }
+  if (t.dataset.recrole) { const r = S.recordings.find(x => x.id === t.dataset.rid); if (r && !S.readOnly) { save("recordings", { ...r, status:"pending", roleHint:t.dataset.recrole, redo:true, error:"" }); fireWorker().then(ok => toast(ok ? "Redoing it as a " + t.dataset.recrole : "Marked as a " + t.dataset.recrole + "; it will be redone at the next scheduled run")); } return; }
   if (t.dataset.recplay) { const r = S.recordings.find(x => x.id === t.dataset.recplay); if (r) playRecording(r); return; }
   if (t.dataset.recretry) { const r = S.recordings.find(x => x.id === t.dataset.recretry); if (r && !S.readOnly) { save("recordings", { ...r, status:"pending", error:"", redo:r.status === "done" }); fireWorker().then(ok => toast(ok ? "Sent back to Claude" : "Queued for the next scheduled run")); } return; }
   if (t.dataset.recdel) { armDelete(t, () => { const r = S.recordings.find(x => x.id === t.dataset.recdel); if (r) { if (r.assetId) S.assets?.delete(r.assetId).catch(() => {}); remove("recordings", r.id); } toast("Recording deleted"); }); return; }
