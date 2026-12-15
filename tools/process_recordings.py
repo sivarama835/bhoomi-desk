@@ -51,8 +51,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("inputs", nargs="+")
     ap.add_argument("--out")
-    ap.add_argument("--model", default="large-v3-turbo")
-    ap.add_argument("--language", default=None, help="Leave out for automatic detection (best for Telugu-English mix)")
+    ap.add_argument("--model", default="large-v3", help="large-v3 (default, best for Telugu) or large-v3-turbo (faster, weak at Telugu)")
+    ap.add_argument("--language", default="te", help="Spoken language; te (default) also handles Telugu-English mix. Use 'auto' to detect.")
+    ap.add_argument("--task", default="translate", choices=["translate", "transcribe"], help="translate (default): English text, best for reading the details; transcribe: text in the spoken language")
+    ap.add_argument("--with-telugu", action="store_true", help="Also add the Telugu-script transcript (doubles the time)")
     args = ap.parse_args()
     from faster_whisper import WhisperModel
     ffmpeg = ffmpeg_exe()
@@ -66,9 +68,15 @@ def main():
                 audio = decode(audio_path, ffmpeg)
                 if not len(audio):
                     raise ValueError("no audio found in the file")
-                segs, info = model.transcribe(audio, language=args.language, vad_filter=True, beam_size=5)
+                lang = None if args.language in (None, "", "auto") else args.language
+                opts = dict(language=lang, vad_filter=True, beam_size=5, condition_on_previous_text=False)
+                segs, info = model.transcribe(audio, task=args.task, **opts)
                 text = "\n".join(s.text.strip() for s in segs).strip()
-                results.append({"input": p, "name": name, "durationSec": round(len(audio) / 16000, 1), "language": info.language, "text": text})
+                item = {"input": p, "name": name, "durationSec": round(len(audio) / 16000, 1), "language": info.language, "task": args.task, "text": text}
+                if args.with_telugu and args.task == "translate":
+                    segs2, _ = model.transcribe(audio, task="transcribe", **opts)
+                    item["teluguText"] = "\n".join(s.text.strip() for s in segs2).strip()
+                results.append(item)
                 print(f"{name}: {len(audio) / 16000:.0f}s audio, {info.language}, {len(text)} chars in {time.time() - t0:.0f}s", file=sys.stderr)
             except Exception as e:
                 results.append({"input": p, "error": str(e)[:300]})

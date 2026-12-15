@@ -23,9 +23,9 @@
    python transcribe_calls.py "D:\code_local\call-recordings"
    ```
 
-   - The language is detected per call, which works best for Telugu-English mix (Telugu often comes out in English letters, which Claude reads fine). Add `--language te` only if you want Telugu script.
-   - The first run downloads the speech model (about 1.6 GB), once.
-   - Speed: roughly 1–2× the call length on a normal laptop with the default `large-v3-turbo` model. Use `--model small` for faster but rougher text.
+   - By default each call is **translated into English** with the full `large-v3` model, which gave the clearest results on real Telugu-English calls. Add `--task transcribe` for Telugu script instead.
+   - The first run downloads the speech model (about 3 GB), once.
+   - Speed: about 3–4× the call length on a normal laptop (a 2-minute call takes 6–8 minutes). `--model large-v3-turbo` is about 4× faster but much weaker at Telugu.
    - Running it again later only processes new recordings.
 3. Open Bhoomi Desk → **Leads** → **Import calls** → **Choose transcripts file**, pick `D:\code_local\call-recordings\bhoomi-transcripts.json`, and press **Read calls**.
 4. Check the list, untick anything that isn't a customer call, and press **Save**. A call from a mobile number already in Bhoomi Desk is added to that lead; others become new leads in the **Contacted** stage.

@@ -5,7 +5,7 @@ Transcribes recordings uploaded in Bhoomi Desk (**Upload call / photo** or the *
 - **Name:** Bhoomi Desk call recordings
 - **Starts:** right after an upload (the page fires it through the Claude Code Remote connector), plus a safety-net run at 12:35 and 20:35 IST (`CRON_TZ=Asia/Kolkata 35 12,20 * * *`)
 - **Runs in:** the `bhoomi-desk` cloud environment, which allows the Hugging Face hosts the Whisper model downloads from (huggingface.co, cas-bridge.xethub.hf.co, cdn-lfs.hf.co, cas-server.xethub.hf.co, us.aws.cdn.hf.co)
-- **Speech model:** Whisper `large-v3-turbo` via faster-whisper, automatic language detection, audio decoded with ffmpeg (`tools/process_recordings.py`)
+- **Speech model:** Whisper `large-v3` via faster-whisper, Telugu translated into English, audio decoded with ffmpeg (`tools/process_recordings.py`). On the first real call, `large-v3-turbo` with automatic detection mistook Telugu for English and garbled it; `large-v3` translation was clear.
 - **Reads/writes:** `recordings` (status pending → processing → done/failed), `leads`, `sellers`, `properties`; the trigger id is stored in `settings/main.recordingTriggerId`
 
 Upload format: the page wraps each audio file as JSON `{"bhoomiAudio":1,"name","mime","size","b64"}` and stores it as an artifact asset (the asset store doesn't take audio types directly), then writes `recordings/<id>` with `assetId`, `fileName`, `uploadedAt`, `fileDate`, `roleHint`, `phoneHint`, `note`.
@@ -27,7 +27,7 @@ Only change the collections named below. Never publish or edit the page itself. 
    - Save the script at the end of this prompt as /tmp/process_recordings.py.
 4. For each claimed recording: download its upload with the Artifact tool, action "read", url = the CRM URL, path = the document's `assetId` (the result says where the file was saved). Run:
    /tmp/w/bin/python /tmp/process_recordings.py <saved file> --out /tmp/t_<id>.json
-   (Default model large-v3-turbo, automatic language detection; Telugu may come out in Telugu script or in English letters. Roughly 1–2 minutes of processing per minute of audio.) If the result has "error", or the text is empty, set the recording to {"status": "failed", "error": "<short plain reason>", "processedAt": <now>} and go on.
+   (Default: Whisper large-v3, Telugu speech translated into English, which reads best. Roughly 3–4 minutes of processing per minute of audio; the first run also downloads the 3 GB model.) If the result has "error", or the text is empty, set the recording to {"status": "failed", "error": "<short plain reason>", "processedAt": <now>} and go on.
 5. Read the transcript yourself and decide:
    - role: "buyer" (wants to buy/rent), "seller" (owner/agent offering land or property for sale), or "other" (personal, spam, not property). If the recording document has roleHint "buyer" or "seller", use that.
    - Extract, in English: name, 10-digit Indian mobile (only if said, or the document's phoneHint), town/where they live, and a 2–3 sentence summary, 3–6 key points (requirements, price talk, objections, promises), a next step for the broker and an agreed follow-up date (YYYY-MM-DD) if any.
@@ -99,8 +99,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("inputs", nargs="+")
     ap.add_argument("--out")
-    ap.add_argument("--model", default="large-v3-turbo")
-    ap.add_argument("--language", default=None, help="Leave out for automatic detection (best for Telugu-English mix)")
+    ap.add_argument("--model", default="large-v3", help="large-v3 (default, best for Telugu) or large-v3-turbo (faster, weak at Telugu)")
+    ap.add_argument("--language", default="te", help="Spoken language; te (default) also handles Telugu-English mix. Use 'auto' to detect.")
+    ap.add_argument("--task", default="translate", choices=["translate", "transcribe"], help="translate (default): English text, best for reading the details; transcribe: text in the spoken language")
+    ap.add_argument("--with-telugu", action="store_true", help="Also add the Telugu-script transcript (doubles the time)")
     args = ap.parse_args()
     from faster_whisper import WhisperModel
     ffmpeg = ffmpeg_exe()
@@ -114,9 +116,15 @@ def main():
                 audio = decode(audio_path, ffmpeg)
                 if not len(audio):
                     raise ValueError("no audio found in the file")
-                segs, info = model.transcribe(audio, language=args.language, vad_filter=True, beam_size=5)
+                lang = None if args.language in (None, "", "auto") else args.language
+                opts = dict(language=lang, vad_filter=True, beam_size=5, condition_on_previous_text=False)
+                segs, info = model.transcribe(audio, task=args.task, **opts)
                 text = "\n".join(s.text.strip() for s in segs).strip()
-                results.append({"input": p, "name": name, "durationSec": round(len(audio) / 16000, 1), "language": info.language, "text": text})
+                item = {"input": p, "name": name, "durationSec": round(len(audio) / 16000, 1), "language": info.language, "task": args.task, "text": text}
+                if args.with_telugu and args.task == "translate":
+                    segs2, _ = model.transcribe(audio, task="transcribe", **opts)
+                    item["teluguText"] = "\n".join(s.text.strip() for s in segs2).strip()
+                results.append(item)
                 print(f"{name}: {len(audio) / 16000:.0f}s audio, {info.language}, {len(text)} chars in {time.time() - t0:.0f}s", file=sys.stderr)
             except Exception as e:
                 results.append({"input": p, "error": str(e)[:300]})

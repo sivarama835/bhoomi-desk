@@ -103,8 +103,9 @@ def main():
     ap = argparse.ArgumentParser(description="Transcribe call recordings for Bhoomi Desk.")
     ap.add_argument("folder", help="Folder with the call recordings")
     ap.add_argument("--out", help=f"Output file (default: {OUT_NAME} inside the folder)")
-    ap.add_argument("--model", default="large-v3-turbo", help="Speech model: large-v3-turbo (default), small (faster, rougher), large-v3 (slowest)")
-    ap.add_argument("--language", default=None, help="Leave out to detect automatically (best for Telugu-English mix); te forces Telugu")
+    ap.add_argument("--model", default="large-v3", help="Speech model: large-v3 (default, best for Telugu) or large-v3-turbo (faster, weak at Telugu)")
+    ap.add_argument("--language", default="te", help="Spoken language: te (default, also handles Telugu-English mix), en, or auto")
+    ap.add_argument("--task", default="translate", choices=["translate", "transcribe"], help="translate (default): English text; transcribe: Telugu text")
     ap.add_argument("--limit", type=int, default=0, help="Stop after this many new files (0 = all)")
     ap.add_argument("--fake", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
@@ -153,7 +154,7 @@ def main():
                 text, lang, dur = f"Fake transcript for {stem}. Customer wants a 200 sq yd plot in Chirala, budget 30 lakhs.", "en", 60.0
             else:
                 audio = decode(path, ffmpeg)
-                segments, info = model.transcribe(audio, language=args.language, vad_filter=True, beam_size=5)
+                segments, info = model.transcribe(audio, language=None if args.language == "auto" else args.language, task=args.task, vad_filter=True, beam_size=5, condition_on_previous_text=False)
                 text = "\n".join(s.text.strip() for s in segments).strip()
                 lang, dur = info.language, round(len(audio) / 16000, 1)
         except Exception as e:  # keep going with the other files
